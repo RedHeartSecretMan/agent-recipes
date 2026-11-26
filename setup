@@ -4,6 +4,7 @@ import {
   chmodSync,
   cpSync,
   existsSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -851,16 +852,30 @@ function syncLink(target: string, source: string): void {
     say(`unchanged rule: ${target}`);
     return;
   }
+  // 已是同内容的实体文件（硬链接或复制）时视为已满足，避免每轮备份重写。
+  // 某些 Windows 环境能创建符号链接，却无法读取或跟随它，反复改写只会失败。
+  if (exists(target) && !lstatSync(target).isSymbolicLink() && filesEqual(target, source)) {
+    recordRule(target);
+    say(`unchanged rule: ${target}`);
+    return;
+  }
   if (exists(target) && !filesEqual(target, source) && !ruleOwned(target) && !force) die(`rule conflict: ${target} (use --force to back up and replace)`);
   if (isDirectoryTarget(target)) die(`rule target is a directory: ${target}`);
   mkdirSync(dirname(target), { recursive: true });
   backupRule(target);
   const temporary = `${target}.agent-recipes-${process.pid}`;
   rmSync(temporary, { force: true, recursive: true });
+  // 优先符号链接；创建成功但读不回来时退化为硬链接，最后才复制。
   try {
     symlinkSync(source, temporary, "file");
+    if (!filesEqual(temporary, source)) throw new Error("symbolic link is not readable");
   } catch {
-    cpSync(source, temporary);
+    rmSync(temporary, { force: true, recursive: true });
+    try {
+      linkSync(source, temporary);
+    } catch {
+      cpSync(source, temporary);
+    }
   }
   renameSync(temporary, target);
   if (!filesEqual(target, source)) die(`rule target was not written: ${target}`);
