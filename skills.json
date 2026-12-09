@@ -5,7 +5,7 @@
       "source": "https://github.com/mattpocock/skills",
       "path": ".claude-plugin/plugin.json",
       "selector": "/skills",
-      "ref": "6f7f7831a625f040a8e06a0e7954826b87ce775a"
+      "ref": "1fffdf0c54d934d4cde43044cdf7477ec5284dfd"
     }
   ],
   "skills": [
@@ -31,13 +31,13 @@
       "name": "find-docs",
       "source": "https://github.com/upstash/context7",
       "path": "skills/find-docs",
-      "ref": "a79b264e08bf441ee8f4ef65a27b93783b92d45d"
+      "ref": "1d1ee6edbfc4654057a3dfee0bcf35d07d0c45ee"
     },
     {
       "name": "find-skills",
       "source": "https://github.com/vercel-labs/skills",
       "path": "skills/find-skills",
-      "ref": "e7fd0e9e52f029fe87729d8185cb8caf7049f678"
+      "ref": "b8bd9835b665fc434c9ed54247a5f320a4208707"
     },
     {
       "name": "humanizer",
@@ -49,19 +49,19 @@
       "name": "impeccable",
       "source": "https://github.com/pbakaus/impeccable",
       "path": ".agents/skills/impeccable",
-      "ref": "2fc5e1459efbbf06d92c7306517c286bf12490cf"
+      "ref": "446a8aa66ce04ca9cfc5290c8b6352507cb57942"
     },
     {
       "name": "ppt-master",
       "source": "https://github.com/hugohe3/ppt-master",
       "path": "skills/ppt-master",
-      "ref": "63a03673d5c3c928e7f52983a2c8ec65bac30002"
+      "ref": "6358a54055d9b8f1d5ad97e2a7f8d8ebbd8a099e"
     },
     {
       "name": "unslop",
       "source": "https://github.com/heydamir/unslop",
       "path": "skills/unslop",
-      "ref": "620163eedb3529d9cd23a3994ed8d287d06f760d"
+      "ref": "8091f22aaf303843caf45528541f746b4767e3de"
     }
   ]
 }
