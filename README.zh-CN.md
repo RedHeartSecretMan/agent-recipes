@@ -67,6 +67,10 @@ macOS、Linux 和 Windows PowerShell 直接运行 `./setup`，CMD 运行 `setup.
 
 状态和备份位于 `~/.local/state/agent-recipes/`；设置 `XDG_STATE_HOME` 时使用其对应目录。安装失败会恢复受影响的条目。
 
+### 网络访问
+
+每次远端 Git 请求先用现有 Git 配置，失败后去掉 `url.<base>.insteadOf` 重写再试，最后禁用全局配置兜底。单次尝试 60 秒超时，可用 `AGENT_RECIPES_NETWORK_TIMEOUT_MS` 调整。仍然失败的来源保留已记录版本，其余条目继续更新。
+
 ## 验证
 
 ```bash

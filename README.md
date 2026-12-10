@@ -67,6 +67,10 @@ The command prints configuration steps and a prompt you can give to an Agent. It
 
 State and backups are stored in `~/.local/state/agent-recipes/`, or under `$XDG_STATE_HOME` when set. Failed installs restore the affected item.
 
+### Network access
+
+Each remote Git request first uses your Git configuration, then retries with `url.<base>.insteadOf` rewrites removed, and finally with global configuration disabled. An attempt times out after 60 seconds; set `AGENT_RECIPES_NETWORK_TIMEOUT_MS` to change it. A source that still fails keeps its recorded ref while the remaining entries continue to update.
+
 ## Verify
 
 ```bash

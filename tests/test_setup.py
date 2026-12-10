@@ -505,10 +505,61 @@ class SetupBehavior:
 
         self.assertIn("new", self.installed.joinpath("SKILL.md").read_text(encoding="utf-8"))
 
+    def rewritten_config(self):
+        """A global Git config like the real one: mirror rewrite plus credentials."""
+        config = self.root / "rewritten.gitconfig"
+        config.write_text(
+            "[credential]\n\thelper = test-keychain\n"
+            "[safe]\n\tdirectory = *\n"
+            "[url \"https://mirror.invalid/https://github.com/\"]\n"
+            "\tinsteadOf = https://github.com/\n",
+            encoding="utf-8",
+        )
+        return config
+
+    def dumped_configs(self):
+        path = self.root / "config.dump"
+        if not path.exists():
+            return []
+        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+    def test_git_retry_strips_url_rewrites_but_keeps_credentials(self):
+        config = self.rewritten_config()
+        dump = self.root / "config.dump"
+        self.invoke("skills", "add", SOURCE, "--skill", "alpha",
+                    "--path", "skills/alpha", "--ref", self.old,
+                    env={"GIT_CONFIG_GLOBAL": str(config),
+                         "TEST_GIT_FAIL_WHEN_REWRITE": "1",
+                         "TEST_GIT_DUMP_CONFIG": str(dump)})
+
+        git_calls = [json.loads(line) for line in self.git_log.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(sum("fetch" in call for call in git_calls), 2, "Expected one rewrite failure and one retry")
+        retries = [item for item in self.dumped_configs() if "insteadOf" not in item["content"]]
+        self.assertTrue(retries, "The retry did not switch to a configuration without URL rewrites")
+        self.assertTrue(all("insteadof" not in item["content"].lower() for item in retries),
+                        "The retry configuration still rewrites URLs")
+        self.assertTrue(any("helper = test-keychain" in item["content"] for item in retries),
+                        "The retry dropped credential settings")
+        self.assertTrue(any("directory = *" in item["content"] for item in retries),
+                        "The retry dropped safe.directory")
+        self.assertIn("old", self.installed.joinpath("SKILL.md").read_text(encoding="utf-8"))
+
+    def test_git_retry_falls_back_to_a_clean_configuration(self):
+        config = self.rewritten_config()
+        self.invoke("skills", "add", SOURCE, "--skill", "alpha",
+                    "--path", "skills/alpha", "--ref", self.old,
+                    env={"GIT_CONFIG_GLOBAL": str(config), "TEST_GIT_FAIL_ALL_CONFIGS": "1"})
+
+        git_calls = [json.loads(line) for line in self.git_log.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(sum("fetch" in call for call in git_calls), 3,
+                         "Expected rewrite failure, stripped-config failure, then clean-room success")
+        self.assertIn("old", self.installed.joinpath("SKILL.md").read_text(encoding="utf-8"))
+
     def test_git_access_retries_without_global_url_rewrites(self):
         self.invoke("skills", "add", SOURCE, "--skill", "alpha",
                     "--path", "skills/alpha", "--ref", self.old,
-                    env={"TEST_GIT_FAIL_FIRST_FETCH": "1"})
+                    env={"GIT_CONFIG_GLOBAL": str(self.rewritten_config()),
+                         "TEST_GIT_FAIL_WHEN_REWRITE": "1"})
 
         git_calls = [json.loads(line) for line in self.git_log.read_text(encoding="utf-8").splitlines()]
         self.assertEqual(sum("fetch" in call for call in git_calls), 2)

@@ -60,6 +60,7 @@ const SYSTEM_HOME = process.env.HOME || process.env.USERPROFILE || homedir();
 const TARGET_HOME = process.env.AGENT_RECIPES_HOME || SYSTEM_HOME;
 const GIT_BIN = process.env.AGENT_RECIPES_GIT || "git";
 const BUNX_BIN = process.env.AGENT_RECIPES_BUNX || "bunx";
+const NETWORK_TIMEOUT_MS = Number(process.env.AGENT_RECIPES_NETWORK_TIMEOUT_MS) || 60_000;
 
 let force = false;
 let stateRoot = "";
@@ -162,19 +163,26 @@ function fingerprint(root: string): string {
   return hash.digest("hex");
 }
 
-function run(command: string, args: string[], env: Record<string, string | undefined> = {}, quiet = false): CommandResult {
+function run(
+  command: string,
+  args: string[],
+  env: Record<string, string | undefined> = {},
+  quiet = false,
+  timeout?: number,
+): CommandResult {
   let result;
   try {
     result = Bun.spawnSync([command, ...args], {
       env: { ...process.env, ...env },
       stdout: "pipe",
       stderr: "pipe",
+      ...(timeout ? { timeout } : {}),
     });
   } catch (error) {
     return { status: 127, stdout: "", stderr: String(error) };
   }
   const output = {
-    status: result.exitCode ?? 1,
+    status: result.exitCode ?? (result.signalCode ? 124 : 1),
     stdout: new TextDecoder().decode(result.stdout),
     stderr: new TextDecoder().decode(result.stderr),
   };
@@ -213,6 +221,7 @@ SOURCE is an HTTPS GitHub repository URL; PATH is relative to that repository.
 REF can be a commit, branch or tag; skills.json always stores a full commit SHA.
 PACKAGE PATH defaults to ${DEFAULT_PACKAGE_PATH}. SELECTOR defaults to ${DEFAULT_PACKAGE_SELECTOR}.
 --force backs up and replaces modified managed content or conflicting rule files.
+Network requests retry without URL rewrites, then without global Git config; AGENT_RECIPES_NETWORK_TIMEOUT_MS sets each attempt's timeout.
 MCP records are checked but never installed, started, authenticated or deployed.
 Requires Git and Bun. Installer: bunx skills@latest.`);
 }
@@ -377,14 +386,60 @@ function sourceCacheName(source: string, ref: string): string {
   return createHash("sha256").update(`${source}\0${ref}`).digest("hex").slice(0, 16);
 }
 
+const URL_REWRITE_KEY = /\.insteadof$/i;
+
+function gitNetworkEnv(env: Record<string, string | undefined> = {}): Record<string, string | undefined> {
+  return { GIT_LFS_SKIP_SMUDGE: "1", ...env };
+}
+
+/** Copy the global Git configuration without url.<base>.insteadOf rewrites, keeping credentials and proxies. */
+function configWithoutUrlRewrites(): string | null {
+  const listing = run(GIT_BIN, ["config", "--global", "--list", "-z"], {}, true);
+  if (listing.status !== 0) return null;
+  const entries = listing.stdout.split("\0").filter(Boolean);
+  const kept: Array<[string, string]> = [];
+  let dropped = 0;
+  for (const entry of entries) {
+    const split = entry.indexOf("\n");
+    const key = split === -1 ? entry : entry.slice(0, split);
+    const value = split === -1 ? "" : entry.slice(split + 1);
+    if (URL_REWRITE_KEY.test(key)) {
+      dropped += 1;
+      continue;
+    }
+    kept.push([key, value]);
+  }
+  if (dropped === 0) return null;
+  const config = join(tmp, "without-url-rewrites.gitconfig");
+  writeFileSync(config, "");
+  for (const [key, value] of kept) {
+    if (run(GIT_BIN, ["config", "--file", config, "--add", key, value], {}, true).status !== 0) return null;
+  }
+  return config;
+}
+
 function gitNetwork(args: string[], quiet = false): CommandResult {
   const command = [...GIT_PREFIX, ...args];
-  const first = run(GIT_BIN, command, { GIT_LFS_SKIP_SMUDGE: "1" }, quiet);
+  const first = run(GIT_BIN, command, gitNetworkEnv(), quiet, NETWORK_TIMEOUT_MS);
   if (first.status === 0) return first;
+
+  const stripped = configWithoutUrlRewrites();
+  if (stripped) {
+    err("retrying Git access with URL rewrites disabled");
+    const second = run(GIT_BIN, command, gitNetworkEnv({ GIT_CONFIG_GLOBAL: stripped }), quiet, NETWORK_TIMEOUT_MS);
+    if (second.status === 0) return second;
+  }
+
   const config = join(tmp, "empty.gitconfig");
   writeFileSync(config, "");
-  err("retrying Git access without global URL rewrites");
-  return run(GIT_BIN, command, { GIT_CONFIG_GLOBAL: config, GIT_CONFIG_NOSYSTEM: "1", GIT_LFS_SKIP_SMUDGE: "1" }, quiet);
+  err("retrying Git access without global configuration");
+  return run(
+    GIT_BIN,
+    command,
+    gitNetworkEnv({ GIT_CONFIG_GLOBAL: config, GIT_CONFIG_NOSYSTEM: "1" }),
+    quiet,
+    NETWORK_TIMEOUT_MS,
+  );
 }
 
 function git(args: string[], quiet = false): CommandResult {
