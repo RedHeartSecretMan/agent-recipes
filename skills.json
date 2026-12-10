@@ -19,7 +19,7 @@
       "name": "archify",
       "source": "https://github.com/RedHeartSecretMan/archify",
       "path": "archify",
-      "ref": "d6b0f71f25a3337ed2fcd09c973cacf67be7baba"
+      "ref": "528adc47b50aae0bc4bf04fe1e6c1c3c465b6e45"
     },
     {
       "name": "dag",
@@ -37,7 +37,7 @@
       "name": "find-skills",
       "source": "https://github.com/vercel-labs/skills",
       "path": "skills/find-skills",
-      "ref": "b8bd9835b665fc434c9ed54247a5f320a4208707"
+      "ref": "b59822585ac3142586581e1f7d6dad80a8b7d116"
     },
     {
       "name": "humanizer",
@@ -49,7 +49,7 @@
       "name": "impeccable",
       "source": "https://github.com/pbakaus/impeccable",
       "path": ".agents/skills/impeccable",
-      "ref": "446a8aa66ce04ca9cfc5290c8b6352507cb57942"
+      "ref": "6b31da1dc1b88259f599e00dd33099cf17b0dda2"
     },
     {
       "name": "ppt-master",
