@@ -56,12 +56,6 @@
       "source": "https://github.com/hugohe3/ppt-master",
       "path": "skills/ppt-master",
       "ref": "6358a54055d9b8f1d5ad97e2a7f8d8ebbd8a099e"
-    },
-    {
-      "name": "unslop",
-      "source": "https://github.com/heydamir/unslop",
-      "path": "skills/unslop",
-      "ref": "8091f22aaf303843caf45528541f746b4767e3de"
     }
   ]
 }
