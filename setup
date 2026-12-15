@@ -254,7 +254,7 @@ function mcpGuide(): void {
   say(`当前记录：${records || "无"}`);
   say();
   say(`1. 查看 "${MCP_MANIFEST}"，确认所需 MCP。`);
-  say("2. 选择目标客户端：Codex、Claude、DSH、Cursor、Zed 或 VS Code。");
+  say("2. 选择目标客户端：Codex、Claude、DSH、Cursor、Antigravity、Grok Build、Zed 或 VS Code。");
   say("3. 将下方提示交给 Agent，让它按目标客户端的官方配置格式处理。");
   say("4. 按需在本机完成认证，并按客户端要求重载配置。");
   say("5. 实际调用一次 MCP 工具，核对返回结果并报告未完成项。");
@@ -940,10 +940,14 @@ function syncLink(target: string, source: string): void {
 
 function clientPresent(client: string): boolean {
   if (existsSync(join(TARGET_HOME, `.${client}`))) return true;
+  if (client === "antigravity" && existsSync(join(TARGET_HOME, ".gemini", "antigravity-cli"))) return true;
   if (resolve(TARGET_HOME) !== resolve(SYSTEM_HOME)) return false;
   if (client === "codex" && process.env.CODEX_HOME && existsSync(process.env.CODEX_HOME)) return true;
-  if (Bun.which(client)) return true;
-  return client === "cursor" && existsSync("/Applications/Cursor.app");
+  if (Bun.which(client) || (client === "antigravity" && Bun.which("agy")) || (client === "grok" && Bun.which("grok-build"))) return true;
+  if (client === "cursor") return existsSync("/Applications/Cursor.app");
+  if (client === "antigravity") return existsSync("/Applications/Antigravity.app");
+  if (client === "grok") return existsSync("/Applications/Grok Build.app");
+  return false;
 }
 
 function syncRules(): boolean {
@@ -959,6 +963,24 @@ function syncRules(): boolean {
     if (!clientPresent(client)) continue;
     let target = client === "claude" ? join(TARGET_HOME, ".claude", "CLAUDE.md") : join(TARGET_HOME, `.${client}`, "AGENTS.md");
     if (client === "codex" && resolve(TARGET_HOME) === resolve(SYSTEM_HOME) && process.env.CODEX_HOME) target = join(process.env.CODEX_HOME, "AGENTS.md");
+    try {
+      syncLink(target, canonicalPath);
+    } catch (error) {
+      reportError(error);
+      failed = true;
+    }
+  }
+  if (clientPresent("antigravity")) {
+    const target = join(TARGET_HOME, ".gemini", "config", "GEMINI.md");
+    try {
+      syncLink(target, canonicalPath);
+    } catch (error) {
+      reportError(error);
+      failed = true;
+    }
+  }
+  if (clientPresent("grok")) {
+    const target = join(TARGET_HOME, ".grok", "AGENTS.md");
     try {
       syncLink(target, canonicalPath);
     } catch (error) {

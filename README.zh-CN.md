@@ -21,7 +21,16 @@
 
 macOS、Linux 和 Windows PowerShell 直接运行 `./setup`，CMD 运行 `setup.cmd`。
 
-`setup` 会把 [AGENTS.md](AGENTS.md) 接入已安装的 Codex、Claude、DSH 和 Cursor，并安装 [skills.json](skills.json) 中固定版本的 Skills 和包。拉取更新或修改清单后，重新运行即可。
+`setup` 会把 [AGENTS.md](AGENTS.md) 保存在 `~/.agents/AGENTS.md`，再接入已安装的客户端，并安装 [skills.json](skills.json) 中固定版本的 Skills 和包。拉取更新或修改清单后，重新运行即可。
+
+| 客户端 | 规则文件 |
+| --- | --- |
+| Codex | `~/.codex/AGENTS.md` |
+| Claude Code | `~/.claude/CLAUDE.md` |
+| DeepSeek Harness | `~/.dsh/AGENTS.md` |
+| Cursor | `~/.cursor/rules/global-principles.mdc` |
+| Antigravity CLI 与 Antigravity | `~/.gemini/config/GEMINI.md` |
+| Grok Build | `~/.grok/AGENTS.md` |
 
 ## 管理 Skills
 

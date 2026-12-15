@@ -21,7 +21,16 @@ Requires [Git](https://git-scm.com/) and [Bun](https://bun.sh/) on macOS, Linux,
 
 Run `./setup` in macOS, Linux, or Windows PowerShell (`setup.cmd` in Command Prompt).
 
-`setup` links [AGENTS.md](AGENTS.md) into installed Codex, Claude, DSH, and Cursor clients, then installs the pinned Skills and packages from [skills.json](skills.json). Re-run it after pulling changes or editing the manifest.
+`setup` keeps [AGENTS.md](AGENTS.md) at `~/.agents/AGENTS.md` and links it into installed clients, then installs the pinned Skills and packages from [skills.json](skills.json). Re-run it after pulling changes or editing the manifest.
+
+| Client | Rule file |
+| --- | --- |
+| Codex | `~/.codex/AGENTS.md` |
+| Claude Code | `~/.claude/CLAUDE.md` |
+| DeepSeek Harness | `~/.dsh/AGENTS.md` |
+| Cursor | `~/.cursor/rules/global-principles.mdc` |
+| Antigravity CLI and Antigravity | `~/.gemini/config/GEMINI.md` |
+| Grok Build | `~/.grok/AGENTS.md` |
 
 ## Manage Skills
 
