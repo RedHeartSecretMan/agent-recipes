@@ -75,8 +75,14 @@ let manifestBaseHash = "";
 let active: Transaction | null = null;
 let verifiedEntry: Entry | null = null;
 const refCache = new Map<string, string>();
+const refErrorCache = new Map<string, string>();
+const fingerprintCache = new Map<string, string>();
 const sourceCaches = new Map<string, string>();
 const hydratedCaches = new Set<string>();
+let stateCache: State | null = null;
+let lockCache: Record<string, unknown> | null = null;
+let manifestCache: Manifest | null = null;
+let clientSkillRootsCache: string[] | null = null;
 
 function say(message = ""): void {
   process.stdout.write(`${message}\n`);
@@ -148,19 +154,85 @@ function fileHash(path: string): string {
 }
 
 function fingerprint(root: string): string {
-  const hash = createHash("sha256");
+  const realRoot = realpathSync(root);
+  const cached = fingerprintCache.get(realRoot);
+  if (cached !== undefined) return cached;
+  const hash = new Bun.CryptoHasher("sha256");
   const walk = (path: string, relative: string): void => {
     const stat = lstatSync(path);
     const kind = stat.isSymbolicLink() ? "link" : stat.isDirectory() ? "dir" : "file";
     hash.update(JSON.stringify([relative, kind, stat.mode & 0o777]));
     if (stat.isSymbolicLink()) hash.update(readlinkSync(path));
     else if (stat.isDirectory()) {
-      for (const name of readdirSync(path).sort()) walk(join(path, name), relative ? `${relative}/${name}` : name);
+      const entries = readdirSync(path);
+      if (entries.length > 1) entries.sort();
+      for (let i = 0; i < entries.length; i += 1) {
+        const name = entries[i]!;
+        walk(`${path}/${name}`, relative ? `${relative}/${name}` : name);
+      }
     } else if (stat.isFile()) hash.update(readFileSync(path));
     else die(`unsupported file type: ${path}`);
   };
-  walk(realpathSync(root), "");
-  return hash.digest("hex");
+  walk(realRoot, "");
+  const digest = hash.digest("hex");
+  fingerprintCache.set(realRoot, digest);
+  return digest;
+}
+
+async function runAsync(
+  command: string,
+  args: string[],
+  env: Record<string, string | undefined> = {},
+  quiet = false,
+  timeout?: number,
+): Promise<CommandResult> {
+  let proc: ReturnType<typeof Bun.spawn>;
+  try {
+    proc = Bun.spawn([command, ...args], {
+      env: { ...process.env, ...env },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+  } catch (error) {
+    return { status: 127, stdout: "", stderr: String(error) };
+  }
+  let timedOut = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = timeout
+    ? new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          timedOut = true;
+          try {
+            proc.kill();
+          } catch {
+            // Process may have already exited.
+          }
+          reject(new Error("timeout"));
+        }, timeout);
+      })
+    : null;
+  try {
+    const [stdoutBuf, stderrBuf, exitCode] = await (timeoutPromise
+      ? Promise.race([
+          Promise.all([
+            new Response(proc.stdout as ReadableStream).text(),
+            new Response(proc.stderr as ReadableStream).text(),
+            proc.exited,
+          ]),
+          timeoutPromise,
+        ])
+      : Promise.all([
+          new Response(proc.stdout as ReadableStream).text(),
+          new Response(proc.stderr as ReadableStream).text(),
+          proc.exited,
+        ]));
+    if (!quiet && stderrBuf) process.stderr.write(stderrBuf);
+    return { status: exitCode ?? 1, stdout: stdoutBuf, stderr: stderrBuf };
+  } catch (error) {
+    return { status: timedOut ? 124 : 1, stdout: "", stderr: String(error) };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 function run(
@@ -203,6 +275,7 @@ function help(): void {
   say();
   say(`Usage:
   ./setup [--force]                           Sync AGENTS.md and declared Skills
+  ./setup rules [--force]                     Sync AGENTS.md rules only
   ./setup skills list                        Show desired and installed state (read-only)
   ./setup skills add SOURCE --skill NAME [--path PATH] [--ref REF]
   ./setup skills remove NAME                 Remove this repository's managed Skill
@@ -289,6 +362,7 @@ function hasKeys(value: Record<string, unknown>, keys: string[]): boolean {
 }
 
 function readManifest(): Manifest {
+  if (manifestCache !== null) return manifestCache;
   let data: unknown;
   try {
     data = readJson<unknown>(MANIFEST);
@@ -334,7 +408,8 @@ function readManifest(): Manifest {
     ) die("skills.json must contain valid package and Skill entries with pinned commits");
     names.add(item.name);
   }
-  return data as Manifest;
+  manifestCache = data as Manifest;
+  return manifestCache;
 }
 
 function emptyState(): State {
@@ -342,20 +417,31 @@ function emptyState(): State {
 }
 
 function readState(): State {
-  if (!existsSync(statePath)) return emptyState();
+  if (stateCache !== null) return stateCache;
+  if (!existsSync(statePath)) {
+    stateCache = emptyState();
+    return stateCache;
+  }
   const data = readJson<Partial<State>>(statePath);
-  return {
+  stateCache = {
     version: 1,
     skills: data.skills ?? {},
     packages: data.packages ?? {},
     rules: data.rules ?? {},
   };
+  return stateCache;
 }
 
 function putState<K extends "skills" | "packages" | "rules">(section: K, key: string, value: State[K][string] | null): void {
   const state = readState();
-  if (value === null) delete state[section][key];
-  else state[section][key] = value as never;
+  const prev = state[section][key];
+  if (value === null) {
+    if (prev === undefined) return;
+    delete state[section][key];
+  } else {
+    if (prev !== undefined && sameJson(prev, value)) return;
+    state[section][key] = value as never;
+  }
   writeJsonAtomic(statePath, state, 0o600);
 }
 
@@ -457,16 +543,9 @@ function git(args: string[], quiet = false): CommandResult {
   return run(GIT_BIN, [...GIT_PREFIX, ...args], {}, quiet);
 }
 
-function resolveRef(source: string, requested = ""): string {
-  if (validRef(requested)) return requested;
-  if (requested.startsWith("-")) die("ref cannot start with an option");
-  if (!requested && refCache.has(source)) return refCache.get(source)!;
-  const result = requested
-    ? gitNetwork(["ls-remote", source, requested, `refs/heads/${requested}`, `refs/tags/${requested}`, `refs/tags/${requested}*`])
-    : gitNetwork(["ls-remote", "--symref", source, "HEAD"]);
-  if (result.status !== 0) die("upstream ref could not be resolved");
+function parseLsRemoteRefs(stdout: string, requested = ""): string {
   const tag = `refs/tags/${requested}`;
-  const rows = result.stdout
+  const rows = stdout
     .trim()
     .split(/\r?\n/)
     .filter(Boolean)
@@ -478,8 +557,69 @@ function resolveRef(source: string, requested = ""): string {
   else refs = rows.filter(([sha]) => validRef(sha)).map(([sha]) => sha);
   const unique = [...new Set(refs)];
   if (unique.length !== 1 || !validRef(unique[0])) die("upstream ref is absent or ambiguous");
-  if (!requested) refCache.set(source, unique[0]);
   return unique[0];
+}
+
+async function gitNetworkAsync(
+  args: string[],
+  strippedConfig: string | null,
+  emptyConfig: string,
+  quiet = false,
+): Promise<CommandResult> {
+  const command = [...GIT_PREFIX, ...args];
+  const first = await runAsync(GIT_BIN, command, gitNetworkEnv(), quiet, NETWORK_TIMEOUT_MS);
+  if (first.status === 0) return first;
+  if (strippedConfig) {
+    err("retrying Git access with URL rewrites disabled");
+    const second = await runAsync(GIT_BIN, command, gitNetworkEnv({ GIT_CONFIG_GLOBAL: strippedConfig }), quiet, NETWORK_TIMEOUT_MS);
+    if (second.status === 0) return second;
+  }
+  err("retrying Git access without global configuration");
+  return runAsync(
+    GIT_BIN,
+    command,
+    gitNetworkEnv({ GIT_CONFIG_GLOBAL: emptyConfig, GIT_CONFIG_NOSYSTEM: "1" }),
+    quiet,
+    NETWORK_TIMEOUT_MS,
+  );
+}
+
+async function prefetchRefs(sources: string[]): Promise<void> {
+  const pending = [...new Set(sources)].filter((s) => !refCache.has(s) && !refErrorCache.has(s));
+  if (pending.length < 2) return;
+  const strippedConfig = configWithoutUrlRewrites();
+  const emptyConfig = join(tmp, "empty.gitconfig");
+  if (!existsSync(emptyConfig)) writeFileSync(emptyConfig, "");
+  await Promise.all(
+    pending.map(async (source) => {
+      const result = await gitNetworkAsync(["ls-remote", "--symref", source, "HEAD"], strippedConfig, emptyConfig);
+      if (result.status !== 0) {
+        refErrorCache.set(source, "upstream ref could not be resolved");
+        return;
+      }
+      try {
+        refCache.set(source, parseLsRemoteRefs(result.stdout, ""));
+      } catch (error) {
+        refErrorCache.set(source, error instanceof Error ? error.message : String(error));
+      }
+    }),
+  );
+}
+
+function resolveRef(source: string, requested = ""): string {
+  if (validRef(requested)) return requested;
+  if (requested.startsWith("-")) die("ref cannot start with an option");
+  if (!requested) {
+    if (refCache.has(source)) return refCache.get(source)!;
+    if (refErrorCache.has(source)) die(refErrorCache.get(source)!);
+  }
+  const result = requested
+    ? gitNetwork(["ls-remote", source, requested, `refs/heads/${requested}`, `refs/tags/${requested}`, `refs/tags/${requested}*`])
+    : gitNetwork(["ls-remote", "--symref", source, "HEAD"]);
+  if (result.status !== 0) die("upstream ref could not be resolved");
+  const resolved = parseLsRemoteRefs(result.stdout, requested);
+  if (!requested) refCache.set(source, resolved);
+  return resolved;
 }
 
 function prepareSourceCache(source: string, ref: string): string {
@@ -531,14 +671,21 @@ function packageStateMatches(pkg: Package): boolean {
   return state !== null && sameJson(state.entry, pkg) && Array.isArray(state.members);
 }
 
-function resolvePackageEntries(pkg: Package, refresh: boolean): Entry[] {
-  if (!refresh && packageStateMatches(pkg)) return packageState(pkg.name)!.members;
+function packagePathKind(cache: string, pkgName: string, ref: string, path: string): "tree" | "blob" {
+  const spec = path === "." ? `${ref}:` : `${ref}:${path}`;
+  const kindResult = git(["-C", cache, "cat-file", "-t", spec], true);
+  if (kindResult.status !== 0) die(`package path not found: ${pkgName} (${path})`);
+  const kind = kindResult.stdout.trim();
+  if (kind !== "tree" && kind !== "blob") die(`package path must be a JSON manifest or directory: ${pkgName} (${path})`);
+  return kind;
+}
+
+function resolvePackageEntries(pkg: Package, refresh: boolean, strictExclude = false): Entry[] {
+  if (!refresh && !strictExclude && packageStateMatches(pkg)) return packageState(pkg.name)!.members;
   checkPath(pkg.path);
   const cache = prepareSourceCache(pkg.source, pkg.ref);
   const spec = pkg.path === "." ? `${pkg.ref}:` : `${pkg.ref}:${pkg.path}`;
-  const kindResult = git(["-C", cache, "cat-file", "-t", spec], true);
-  if (kindResult.status !== 0) die(`package path not found: ${pkg.name} (${pkg.path})`);
-  const kind = kindResult.stdout.trim();
+  const kind = packagePathKind(cache, pkg.name, pkg.ref, pkg.path);
   let entries: Entry[];
   if (kind === "tree") {
     if (pkg.selector !== undefined) die(`directory package cannot use selector: ${pkg.name} (${pkg.path})`);
@@ -564,7 +711,7 @@ function resolvePackageEntries(pkg: Package, refresh: boolean): Entry[] {
         ref: pkg.ref,
       }))
       .sort((left, right) => left.name.localeCompare(right.name));
-  } else if (kind === "blob") {
+  } else {
     if (pkg.selector === undefined) die(`manifest package requires selector: ${pkg.name} (${pkg.path})`);
     const content = git(["-C", cache, "show", spec], true);
     if (content.status !== 0) die(`package manifest not found: ${pkg.name} (${pkg.path})`);
@@ -581,15 +728,24 @@ function resolvePackageEntries(pkg: Package, refresh: boolean): Entry[] {
       const path = member.replace(/^\.\//, "").replace(/\/$/, "");
       return { name: path.split("/").at(-1)!, source: pkg.source, path, ref: pkg.ref };
     });
-  } else {
-    die(`package path must be a JSON manifest or directory: ${pkg.name} (${pkg.path})`);
   }
   const names = entries.map((entry) => entry.name);
   if (names.some((name) => !validName(name)) || new Set(names).size !== names.length) die(`package manifest is invalid: ${pkg.name} (${pkg.path})`);
+  const nameSet = new Set(names);
+  const unknownExcluded = (pkg.exclude ?? []).filter((name) => !nameSet.has(name));
+  if (unknownExcluded.length) {
+    const detail = `${unknownExcluded.join(", ")} (${pkg.name})`;
+    if (strictExclude) die(`unknown excluded package member: ${detail}`);
+    warn(`warning: excluded member not found upstream: ${detail}`);
+  }
   const excluded = new Set(pkg.exclude ?? []);
   entries = entries.filter((entry) => !excluded.has(entry.name));
   if (entries.length === 0) die(`package has no active members: ${pkg.name} (${pkg.path})`);
   return entries;
+}
+
+function declaredPackageMembers(pkg: Package): Entry[] {
+  return packageStateMatches(pkg) ? packageState(pkg.name)!.members : resolvePackageEntries(pkg, false);
 }
 
 function recordPackageState(pkg: Package, members: Entry[]): void {
@@ -608,8 +764,13 @@ function effectiveEntries(): Array<{ package: string | null; entry: Entry }> {
 }
 
 function lockData(): Record<string, unknown> {
-  if (!existsSync(nativeLock)) return { version: 3, skills: {} };
-  return readJson<Record<string, unknown>>(nativeLock);
+  if (lockCache !== null) return lockCache;
+  if (!existsSync(nativeLock)) {
+    lockCache = { version: 3, skills: {} };
+    return lockCache;
+  }
+  lockCache = readJson<Record<string, unknown>>(nativeLock);
+  return lockCache;
 }
 
 function lockEntry(name: string): Json {
@@ -642,6 +803,7 @@ function restoreLockEntry(name: string, value: Json): void {
   if (value === null) delete skills[name];
   else skills[name] = value;
   data.skills = skills;
+  lockCache = data;
   writeJsonAtomic(nativeLock, data);
 }
 
@@ -693,6 +855,7 @@ function commitManifest(candidate: Manifest): void {
   candidate.packages = [...(candidate.packages ?? [])].sort((left, right) => left.name.localeCompare(right.name));
   writeJsonAtomic(MANIFEST, candidate, 0o644);
   manifestBaseHash = fileHash(MANIFEST);
+  manifestCache = candidate;
 }
 
 function manifestWith(name: string, entry: Entry | null): Manifest {
@@ -709,9 +872,10 @@ function packageManifestWith(name: string, pkg: Package | null): Manifest {
   return manifest;
 }
 
-function skillPaths(name: string): string[] {
-  const paths = [join(skillsDir, name)];
-  const collect = (root: string, pattern: (entry: string) => string): void => {
+function clientSkillRoots(): string[] {
+  if (clientSkillRootsCache !== null) return clientSkillRootsCache;
+  const roots: string[] = [];
+  const collect = (root: string): void => {
     let entries: string[];
     try {
       entries = readdirSync(root);
@@ -719,12 +883,22 @@ function skillPaths(name: string): string[] {
       return;
     }
     for (const item of entries) {
-      const candidate = pattern(item);
-      if (candidate !== paths[0] && exists(candidate) && !/[\r\n]/.test(candidate)) paths.push(candidate);
+      const candidate = join(root, item, "skills");
+      if (candidate !== skillsDir && !/[\r\n]/.test(candidate) && isDirectoryTarget(candidate)) roots.push(candidate);
     }
   };
-  collect(TARGET_HOME, (item) => join(TARGET_HOME, item, "skills", name));
-  collect(join(TARGET_HOME, ".config"), (item) => join(TARGET_HOME, ".config", item, "skills", name));
+  collect(TARGET_HOME);
+  collect(join(TARGET_HOME, ".config"));
+  clientSkillRootsCache = roots;
+  return roots;
+}
+
+function skillPaths(name: string): string[] {
+  const paths = [join(skillsDir, name)];
+  for (const root of clientSkillRoots()) {
+    const candidate = join(root, name);
+    if (exists(candidate) && !/[\r\n]/.test(candidate)) paths.push(candidate);
+  }
   return paths;
 }
 
@@ -780,6 +954,9 @@ function transactionRollback(): void {
   if (!active) return;
   const transaction = active;
   active = null;
+  fingerprintCache.clear();
+  lockCache = null;
+  clientSkillRootsCache = null;
   let failed = false;
   for (const path of skillPaths(transaction.name)) {
     try {
@@ -906,6 +1083,9 @@ function installEntry(entry: Entry, persist: boolean, packageName = ""): void {
       ["skills@latest", "add", url, "--global", "--skill", entry.name, "--agent", "universal", "--yes", "--json"],
       { GIT_CONFIG_GLOBAL: config, GIT_CONFIG_NOSYSTEM: "1" },
     );
+    lockCache = null;
+    fingerprintCache.clear();
+    clientSkillRootsCache = null;
     const receipt = join(active!.backup, "receipt.json");
     writeFileSync(receipt, result.stdout);
     if (result.status !== 0) die(`installation failed: ${entry.name} (installer exit ${result.status})`);
@@ -963,7 +1143,6 @@ function syncLink(target: string, source: string): void {
     return;
   }
   if (exists(target) && !filesEqual(target, source) && !ruleOwned(target) && !force) die(`rule conflict: ${target} (use --force to back up and replace)`);
-  if (isDirectoryTarget(target)) die(`rule target is a directory: ${target}`);
   mkdirSync(dirname(target), { recursive: true });
   backupRule(target);
   const temporary = `${target}.agent-recipes-${process.pid}`;
@@ -981,6 +1160,7 @@ function syncLink(target: string, source: string): void {
     }
   }
   renameSync(temporary, target);
+  fingerprintCache.clear();
   if (!filesEqual(target, source)) die(`rule target was not written: ${target}`);
   recordRule(target);
   say(`synced rule: ${target}`);
@@ -1045,12 +1225,12 @@ function syncRules(): boolean {
       if (exists(target) && filesEqual(target, generated)) say(`unchanged rule: ${target}`);
       else if (exists(target) && !ruleOwned(target) && !force) die(`rule conflict: ${target} (use --force to back up and replace)`);
       else {
-        if (isDirectoryTarget(target)) die(`rule target is a directory: ${target}`);
         mkdirSync(dirname(target), { recursive: true });
         backupRule(target);
         const temporary = `${target}.agent-recipes-${process.pid}`;
         cpSync(generated, temporary);
         renameSync(temporary, target);
+        fingerprintCache.clear();
         if (!filesEqual(target, generated)) die(`rule target was not written: ${target}`);
         recordRule(target);
         say(`synced rule: ${target}`);
@@ -1083,6 +1263,13 @@ function listSkills(): void {
   }
 }
 
+const PACKAGE_STATUS_RANK: Record<string, number> = {
+  installed: 0,
+  modified: 1,
+  outdated: 2,
+  incomplete: 3,
+};
+
 function listPackages(): void {
   say("NAME\tDESIRED REF\tINSTALLED REF\tMEMBERS\tSTATUS");
   for (const pkg of readManifest().packages ?? []) {
@@ -1090,7 +1277,8 @@ function listPackages(): void {
     const members = resolvePackageEntries(pkg, false);
     let status = "missing";
     if (packageStateMatches(pkg)) {
-      status = "installed";
+      let worst = "installed";
+      let hasExternal = false;
       for (const member of members) {
         const installed = join(skillsDir, member.name);
         const owned = ownedSkill(member.name);
@@ -1098,12 +1286,10 @@ function listPackages(): void {
         if (!existsSync(join(installed, "SKILL.md")) || !owned || owned.package !== pkg.name) memberStatus = "incomplete";
         else if (!nativeMatches(member) || !sameJson(owned.entry, member)) memberStatus = "outdated";
         else if (fingerprint(installed) !== owned.fingerprint) memberStatus = "modified";
-        if (foreignSkillPaths(member.name).length) memberStatus += "+external";
-        if (memberStatus !== "installed") {
-          status = memberStatus;
-          break;
-        }
+        if (foreignSkillPaths(member.name).length) hasExternal = true;
+        if ((PACKAGE_STATUS_RANK[memberStatus] ?? 0) > (PACKAGE_STATUS_RANK[worst] ?? 0)) worst = memberStatus;
       }
+      status = hasExternal ? `${worst}+external` : worst;
     } else if (state) status = "outdated";
     say(`${pkg.name}\t${pkg.ref}\t${state?.entry.ref ?? "-"}\t${members.length}\t${status}`);
   }
@@ -1119,6 +1305,9 @@ function removeInstalledSkill(name: string): void {
   transactionBegin(name);
   try {
     const result = run(BUNX_BIN, ["skills@latest", "remove", name, "--global", "--agent", "universal", "--yes"]);
+    lockCache = null;
+    fingerprintCache.clear();
+    clientSkillRootsCache = null;
     if (result.stdout) process.stdout.write(result.stdout);
     if (result.status !== 0) die(`removal failed: ${name}`);
     if (exists(join(skillsDir, name)) || lockEntry(name) !== null) die("native removal was incomplete");
@@ -1154,9 +1343,9 @@ function packageForMember(member: string): string {
   return ownedSkill(member)?.package ?? "";
 }
 
-function installPackage(pkg: Package, persist: boolean, refresh: boolean, selectedMember = ""): void {
+function installPackage(pkg: Package, persist: boolean, refresh: boolean, selectedMember = "", strictExclude = false): void {
   const oldMembers = packageState(pkg.name)?.members ?? [];
-  const members = resolvePackageEntries(pkg, refresh);
+  const members = resolvePackageEntries(pkg, refresh, strictExclude);
   if (selectedMember) {
     const oldNames = oldMembers.map((item) => item.name).sort();
     const newNames = members.map((item) => item.name).sort();
@@ -1176,15 +1365,21 @@ function installPackage(pkg: Package, persist: boolean, refresh: boolean, select
     const owner = ownedSkill(member.name)?.package;
     if (owner && owner !== pkg.name) die(`package member is owned by another package: ${member.name} (${owner})`);
     for (const other of readManifest().packages ?? []) {
-      if (other.name !== pkg.name && packageContainsMember(other.name, member.name)) die(`package member is owned by another package: ${member.name} (${other.name})`);
+      if (other.name === pkg.name) continue;
+      if (declaredPackageMembers(other).some((item) => item.name === member.name)) {
+        die(`package member is owned by another package: ${member.name} (${other.name})`);
+      }
     }
   }
   for (const member of members) {
     if (!selectedMember || member.name === selectedMember) installEntry(member, false, pkg.name);
   }
   for (const member of removed) removeInstalledSkill(member);
-  recordPackageState(pkg, members);
-  if (persist) commitManifest(packageManifestWith(pkg.name, pkg));
+  const unchangedState = !refresh && packageStateMatches(pkg) && sameJson(oldMembers, members);
+  if (!unchangedState) recordPackageState(pkg, members);
+  if (persist && (!unchangedState || !sameJson(currentPackage(pkg.name) ?? null, pkg))) {
+    commitManifest(packageManifestWith(pkg.name, pkg));
+  }
   say(selectedMember ? `package member synced: ${selectedMember} (${pkg.ref})` : `package synced: ${pkg.name} (${pkg.ref})`);
 }
 
@@ -1253,6 +1448,13 @@ function addOrSet(action: "add" | "set", args: string[]): void {
   if (action === "add" && currentEntry(name)) die(`Skill already declared; use skills set: ${name}`);
   if (action === "add" && currentPackage(name)) die(`name is already used by a package: ${name}`);
   if (action === "add" && packageForMember(name)) die(`name is already owned by a package: ${name}`);
+  if (action === "add") {
+    for (const pkg of readManifest().packages ?? []) {
+      if (declaredPackageMembers(pkg).some((item) => item.name === name)) {
+        die(`name is already owned by a package: ${name} (${pkg.name})`);
+      }
+    }
+  }
   if (action === "set" && !seen) die("set requires --source, --path or --ref");
   source = normalizeSource(source);
   if (sourceChanged && source !== originalSource) {
@@ -1339,18 +1541,13 @@ function packageAddOrSet(action: "add" | "set", args: string[]): void {
   checkPath(path);
   const ref = resolveRef(source, requested);
   const cache = prepareSourceCache(source, ref);
-  const spec = path === "." ? `${ref}:` : `${ref}:${path}`;
-  const kindResult = git(["-C", cache, "cat-file", "-t", spec], true);
-  if (kindResult.status !== 0) die(`package path not found: ${name} (${path})`);
-  const kind = kindResult.stdout.trim();
+  const kind = packagePathKind(cache, name, ref, path);
   if (kind === "tree") {
     if (selectorExplicit) die(`directory package cannot use selector: ${name} (${path})`);
     selector = undefined;
-  } else if (kind === "blob") {
+  } else {
     selector = selector ?? DEFAULT_PACKAGE_SELECTOR;
     checkSelector(selector);
-  } else {
-    die(`package path must be a JSON manifest or directory: ${name} (${path})`);
   }
   const normalizedExclude = [...new Set(exclude)].sort();
   const pkg: Package = {
@@ -1361,13 +1558,15 @@ function packageAddOrSet(action: "add" | "set", args: string[]): void {
     ...(selector !== undefined ? { selector } : {}),
     ...(normalizedExclude.length ? { exclude: normalizedExclude } : {}),
   };
-  installPackage(pkg, true, true);
+  installPackage(pkg, true, true, "", excludeExplicit);
 }
 
-function updatePackages(selected = "", selectedMember = ""): boolean {
+async function updatePackages(selected = "", selectedMember = ""): Promise<boolean> {
   if (selected && !currentPackage(selected) && !packageForMember(selected)) die(`unknown package or package member: ${selected}`);
+  const packages = readManifest().packages ?? [];
+  if (!selected) await prefetchRefs(packages.map((pkg) => pkg.source));
   let failed = false;
-  for (const pkg of readManifest().packages ?? []) {
+  for (const pkg of packages) {
     if (selected && selected !== pkg.name && !packageContainsMember(pkg.name, selected)) continue;
     let ref: string;
     try {
@@ -1379,7 +1578,9 @@ function updatePackages(selected = "", selectedMember = ""): boolean {
       continue;
     }
     try {
-      installPackage({ ...pkg, ref }, true, true, selectedMember);
+      const nextPkg = { ...pkg, ref };
+      const refresh = ref !== pkg.ref || !packageStateMatches(nextPkg);
+      installPackage(nextPkg, true, refresh, selectedMember);
     } catch (error) {
       reportError(error);
       err(`package upgrade not completed: ${pkg.name}; its previous record was retained`);
@@ -1389,7 +1590,7 @@ function updatePackages(selected = "", selectedMember = ""): boolean {
   return !failed;
 }
 
-function updateSkills(selected = ""): boolean {
+async function updateSkills(selected = ""): Promise<boolean> {
   let failed = false;
   let packageOwner = "";
   if (selected) {
@@ -1398,6 +1599,12 @@ function updateSkills(selected = ""): boolean {
     if (!currentEntry(selected) && !currentPackage(selected) && !packageOwner) die(`unknown Skill or package: ${selected}`);
   }
   const snapshot = readManifest();
+  if (!selected) {
+    await prefetchRefs([
+      ...snapshot.skills.map((entry) => entry.source),
+      ...(snapshot.packages ?? []).map((pkg) => pkg.source),
+    ]);
+  }
   if (!selected || currentEntry(selected)) {
     for (const entry of snapshot.skills) {
       if (selected && selected !== entry.name) continue;
@@ -1419,9 +1626,9 @@ function updateSkills(selected = ""): boolean {
       }
     }
   }
-  if (!selected) failed = !updatePackages() || failed;
-  else if (currentPackage(selected)) failed = !updatePackages(selected) || failed;
-  else if (packageOwner) failed = !updatePackages(packageOwner, selected) || failed;
+  if (!selected) failed = !(await updatePackages()) || failed;
+  else if (currentPackage(selected)) failed = !(await updatePackages(selected)) || failed;
+  else if (packageOwner) failed = !(await updatePackages(packageOwner, selected)) || failed;
   return !failed;
 }
 
@@ -1456,7 +1663,7 @@ function cleanup(): void {
   }
 }
 
-function main(argv: string[]): number {
+async function main(argv: string[]): Promise<number> {
   if (argv[0] === "--version") {
     if (argv.length !== 1) die("--version takes no arguments");
     say(`agent-recipes ${APP_VERSION}`);
@@ -1521,6 +1728,10 @@ function main(argv: string[]): number {
   }
   const group = args.shift();
   const action = args.shift();
+  if (group === "rules") {
+    if (action !== undefined) die("rules takes no arguments (only optional --force)");
+    return syncRules() ? 0 : 1;
+  }
   if (group === "skills") {
     if (!action) die("skills requires add/remove/set/list/update");
     if (action === "add" || action === "set") addOrSet(action, args);
@@ -1529,7 +1740,7 @@ function main(argv: string[]): number {
       removeSkill(args[0]);
     } else if (action === "update") {
       if (args.length > 1) die("update accepts at most one NAME");
-      return updateSkills(args[0] ?? "") ? 0 : 1;
+      return (await updateSkills(args[0] ?? "")) ? 0 : 1;
     } else die(`unknown skills action: ${action}`);
     return 0;
   }
@@ -1541,7 +1752,7 @@ function main(argv: string[]): number {
       removePackage(args[0]);
     } else if (action === "update") {
       if (args.length > 1) die("packages update accepts at most one NAME");
-      return updatePackages(args[0] ?? "") ? 0 : 1;
+      return (await updatePackages(args[0] ?? "")) ? 0 : 1;
     } else die(`unknown packages action: ${action}`);
     return 0;
   }
@@ -1558,7 +1769,7 @@ process.on("SIGTERM", () => {
   process.exit(143);
 });
 try {
-  exitCode = main(process.argv.slice(2));
+  exitCode = await main(process.argv.slice(2));
 } catch (error) {
   reportError(error);
   exitCode = 1;

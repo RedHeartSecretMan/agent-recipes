@@ -36,6 +36,7 @@ macOS、Linux 和 Windows PowerShell 直接运行 `./setup`，CMD 运行 `setup.
 
 | 要做什么 | 命令 |
 | --- | --- |
+| 仅同步全局规则 | `./setup rules [--force]` |
 | 查看全部安装 | `./setup skills list` |
 | 添加独立 Skill | `./setup skills add SOURCE --skill NAME` |
 | 切换 Skill 版本 | `./setup skills set NAME --ref REF` |

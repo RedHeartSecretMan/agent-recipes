@@ -36,6 +36,7 @@ Run `./setup` in macOS, Linux, or Windows PowerShell (`setup.cmd` in Command Pro
 
 | Task | Command |
 | --- | --- |
+| Sync rules only | `./setup rules [--force]` |
 | View all installed Skills | `./setup skills list` |
 | Add a standalone Skill | `./setup skills add SOURCE --skill NAME` |
 | Change a Skill version | `./setup skills set NAME --ref REF` |

@@ -778,6 +778,83 @@ class SetupBehavior:
         self.assertTrue((self.home / ".agents/skills/beta/SKILL.md").is_file())
         self.assertTrue((self.home / ".agents/skills/gamma/SKILL.md").is_file())
 
+    def test_rules_subcommand_syncs_rules_without_touching_modified_skills(self):
+        self.write_manifest([self.entry()])
+        self.invoke()
+        self.installed.joinpath("SKILL.md").write_text("local edit\n", encoding="utf-8")
+        (self.recipes / "AGENTS.md").write_text(self.rules + "\nUpdated rule.\n", encoding="utf-8")
+
+        result = self.invoke("rules")
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("Updated rule.", (self.home / ".cursor/rules/global-principles.mdc").read_text(encoding="utf-8"))
+        self.assertEqual(self.installed.joinpath("SKILL.md").read_text(encoding="utf-8"), "local edit\n")
+
+    def test_package_list_surfaces_worse_member_status_past_external_copy(self):
+        self.put_package_manifest(self.upstream, ["skills/alpha", "skills/beta"])
+        ref = self.commit(self.upstream, "two-member package")
+        self.write_packages([{
+            "name": "fixture-pack",
+            "source": SOURCE,
+            "path": ".claude-plugin/plugin.json",
+            "selector": "/skills",
+            "ref": ref,
+        }])
+        self.invoke()
+        ext = self.home / ".claude/skills/alpha"
+        ext.mkdir(parents=True)
+        (ext / "SKILL.md").write_text("external copy\n", encoding="utf-8")
+        (self.home / ".agents/skills/beta/SKILL.md").write_text("local modification\n", encoding="utf-8")
+
+        listing = self.invoke("packages", "list").stdout
+        self.assertIn("modified+external", listing)
+
+    def test_conflict_checks_cover_declared_uninstalled_packages(self):
+        self.put_package_manifest(self.upstream, ["skills/alpha", "skills/beta"])
+        ref = self.commit(self.upstream, "uninstalled package")
+        self.write_packages([{
+            "name": "fixture-pack",
+            "source": SOURCE,
+            "path": ".claude-plugin/plugin.json",
+            "selector": "/skills",
+            "ref": ref,
+        }])
+
+        bad_skill = self.invoke("skills", "add", SECOND_SOURCE, "--skill", "alpha",
+                                "--path", "plugins/alpha", "--ref", self.other_ref, ok=False)
+        self.assertIn("owned by a package", bad_skill.stderr)
+        self.assertEqual(self.manifest()["skills"], [])
+
+        bad_pkg = self.invoke("packages", "add", "other-pack", SECOND_SOURCE,
+                              "--path", "plugins", "--ref", self.other_ref, ok=False)
+        self.assertIn("owned by another package", bad_pkg.stderr)
+        self.assertEqual([p["name"] for p in self.manifest()["packages"]], ["fixture-pack"])
+
+    def test_package_exclude_rejects_unknown_on_set_and_warns_on_update(self):
+        bad_add = self.invoke("packages", "add", "dir-pack", SOURCE,
+                              "--path", "skills", "--exclude", "nonexistent", "--ref", self.new, ok=False)
+        self.assertIn("unknown excluded package member", bad_add.stderr)
+
+        self.put_skill(self.upstream, "skills/gamma", "gamma", "gamma")
+        first = self.commit(self.upstream, "with gamma")
+        self.invoke("packages", "add", "dir-pack", SOURCE,
+                    "--path", "skills", "--exclude", "gamma", "--ref", first)
+
+        bad_set = self.invoke("packages", "set", "dir-pack", "--exclude", "typo-name", ok=False)
+        self.assertIn("unknown excluded package member", bad_set.stderr)
+        self.assertEqual(self.manifest()["packages"][0]["exclude"], ["gamma"])
+
+        shutil.rmtree(self.upstream / "skills/gamma")
+        self.commit(self.upstream, "drop gamma upstream")
+        upd = self.invoke("packages", "update", "dir-pack")
+        self.assertIn("excluded member not found upstream: gamma", upd.stderr)
+
+    def test_package_update_skips_fetch_when_head_unchanged(self):
+        self.invoke("packages", "add", "dir-pack", SOURCE, "--path", "skills", "--ref", self.new)
+        self.git_log.unlink(missing_ok=True)
+        self.invoke("packages", "update", "dir-pack")
+        calls = [json.loads(line) for line in self.git_log.read_text(encoding="utf-8").splitlines()]
+        self.assertFalse(any("fetch" in call for call in calls), f"Unexpected fetch: {calls}")
+
     def test_replacing_development_link_preserves_source_checkout(self):
         checkout = self.root / "development checkout"
         checkout.mkdir()
