@@ -42,8 +42,8 @@ Run `./setup` in macOS, Linux, or Windows PowerShell (`setup.cmd` in Command Pro
 | Update Skills | `./setup skills update [NAME]` |
 | Remove a standalone Skill | `./setup skills remove NAME` |
 | View packages | `./setup packages list` |
-| Add a package | `./setup packages add NAME SOURCE [--path MANIFEST] [--selector POINTER]` |
-| Change a package | `./setup packages set NAME [--source URL] [--path MANIFEST] [--selector POINTER] [--ref REF]` |
+| Add a package | `./setup packages add NAME SOURCE [--path MANIFEST\|DIR] [--selector POINTER] [--exclude NAME]` |
+| Change a package | `./setup packages set NAME [--source URL] [--path MANIFEST\|DIR] [--selector POINTER] [--exclude NAME] [--ref REF]` |
 | Update and reconcile a package | `./setup packages update [NAME]` |
 | Remove a package | `./setup packages remove NAME` |
 
@@ -56,7 +56,7 @@ Run `./setup` in macOS, Linux, or Windows PowerShell (`setup.cmd` in Command Pro
 
 A standalone Skill records `name`, `source`, `path`, and a full commit SHA in `ref`.
 
-A package also uses `name`, `source`, and `ref`; `path` points to its JSON manifest, and `selector` is the JSON Pointer to its member path array. These default to `.claude-plugin/plugin.json` and `/skills`.
+A package also uses `name`, `source`, and `ref`. When `path` points to a JSON manifest, `selector` is the JSON Pointer to its member path array, defaulting to `.claude-plugin/plugin.json` and `/skills`. When `path` points to a directory, `setup` discovers its outermost `SKILL.md` subdirectories without `selector`. Optional `exclude` omits member names; pass `--exclude ""` on `packages set` to clear it.
 
 </details>
 

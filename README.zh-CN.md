@@ -42,8 +42,8 @@ macOS、Linux 和 Windows PowerShell 直接运行 `./setup`，CMD 运行 `setup.
 | 更新 Skills | `./setup skills update [NAME]` |
 | 删除独立 Skill | `./setup skills remove NAME` |
 | 查看包 | `./setup packages list` |
-| 添加包 | `./setup packages add NAME SOURCE [--path MANIFEST] [--selector POINTER]` |
-| 修改包 | `./setup packages set NAME [--source URL] [--path MANIFEST] [--selector POINTER] [--ref REF]` |
+| 添加包 | `./setup packages add NAME SOURCE [--path MANIFEST\|DIR] [--selector POINTER] [--exclude NAME]` |
+| 修改包 | `./setup packages set NAME [--source URL] [--path MANIFEST\|DIR] [--selector POINTER] [--exclude NAME] [--ref REF]` |
 | 更新并同步包 | `./setup packages update [NAME]` |
 | 删除包 | `./setup packages remove NAME` |
 
@@ -56,7 +56,7 @@ macOS、Linux 和 Windows PowerShell 直接运行 `./setup`，CMD 运行 `setup.
 
 独立 Skill 记录 `name`、`source`、`path` 和完整提交号 `ref`。
 
-包同样使用 `name`、`source` 和 `ref`；`path` 指向 JSON 清单，`selector` 是指向成员路径数组的 JSON Pointer。默认分别为 `.claude-plugin/plugin.json` 和 `/skills`。
+包同样使用 `name`、`source` 和 `ref`。`path` 指向 JSON 清单时，`selector` 为成员路径数组的 JSON Pointer，默认分别为 `.claude-plugin/plugin.json` 和 `/skills`；`path` 指向目录时，无需 `selector`，自动发现最外层包含 `SKILL.md` 的子目录。可选字段 `exclude` 用于排除同名成员，`packages set` 传入 `--exclude ""` 可清空排除列表。
 
 </details>
 

@@ -30,7 +30,7 @@ const DEFAULT_PACKAGE_SELECTOR = "/skills";
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 type Entry = { name: string; source: string; path: string; ref: string };
-type Package = Entry & { selector: string };
+type Package = Entry & { selector?: string; exclude?: string[] };
 type OwnedSkill = { entry: Entry; fingerprint: string; package?: string };
 type PackageState = { entry: Package; members: Entry[] };
 type State = {
@@ -209,9 +209,9 @@ function help(): void {
   ./setup skills set NAME [--source URL] [--path PATH] [--ref REF]
   ./setup skills update [NAME]               Resolve upstream HEAD and upgrade
   ./setup packages list                      Show package-level state (read-only)
-  ./setup packages add NAME SOURCE [--path MANIFEST] [--selector POINTER] [--ref REF]
+  ./setup packages add NAME SOURCE [--path MANIFEST|DIR] [--selector POINTER] [--exclude NAME] [--ref REF]
   ./setup packages remove NAME               Remove a managed package
-  ./setup packages set NAME [--source URL] [--path MANIFEST] [--selector POINTER] [--ref REF]
+  ./setup packages set NAME [--source URL] [--path MANIFEST|DIR] [--selector POINTER] [--exclude NAME] [--ref REF]
   ./setup packages update [NAME]             Resolve package HEAD and reconcile members
   ./setup mcp                                Show numbered MCP configuration steps (read-only)
   ./setup --version                          Show the repository release version
@@ -219,7 +219,8 @@ function help(): void {
 Windows: run ./setup in PowerShell or setup.cmd in Command Prompt.
 SOURCE is an HTTPS GitHub repository URL; PATH is relative to that repository.
 REF can be a commit, branch or tag; skills.json always stores a full commit SHA.
-PACKAGE PATH defaults to ${DEFAULT_PACKAGE_PATH}. SELECTOR defaults to ${DEFAULT_PACKAGE_SELECTOR}.
+PACKAGE PATH defaults to ${DEFAULT_PACKAGE_PATH} (JSON manifest); a directory path discovers SKILL.md subdirectories without --selector.
+SELECTOR defaults to ${DEFAULT_PACKAGE_SELECTOR} for JSON manifests. --exclude accepts a name or comma-separated list (pass "" on set to clear).
 --force backs up and replaces modified managed content or conflicting rule files.
 Network requests retry without URL rewrites, then without global Git config; AGENT_RECIPES_NETWORK_TIMEOUT_MS sets each attempt's timeout.
 MCP records are checked but never installed, started, authenticated or deployed.
@@ -311,14 +312,24 @@ function readManifest(): Manifest {
     names.add(item.name);
   }
   for (const item of packages) {
+    if (!isObject(item)) die("skills.json must contain valid package and Skill entries with pinned commits");
+    const keys = Object.keys(item);
+    const allowed = new Set(["name", "path", "ref", "selector", "exclude", "source"]);
+    const required = ["name", "path", "ref", "source"];
     if (
-      !isObject(item) ||
-      !hasKeys(item, ["name", "path", "ref", "selector", "source"]) ||
+      keys.some((key) => !allowed.has(key)) ||
+      required.some((key) => !(key in item)) ||
       !validName(item.name) ||
       !validSource(item.source) ||
       !validPath(item.path) ||
-      !validSelector(item.selector) ||
       !validRef(item.ref) ||
+      (item.selector !== undefined && !validSelector(item.selector)) ||
+      (item.exclude !== undefined && (
+        !Array.isArray(item.exclude) ||
+        item.exclude.length === 0 ||
+        item.exclude.some((name) => !validName(name)) ||
+        new Set(item.exclude).size !== item.exclude.length
+      )) ||
       names.has(item.name)
     ) die("skills.json must contain valid package and Skill entries with pinned commits");
     names.add(item.name);
@@ -524,23 +535,60 @@ function resolvePackageEntries(pkg: Package, refresh: boolean): Entry[] {
   if (!refresh && packageStateMatches(pkg)) return packageState(pkg.name)!.members;
   checkPath(pkg.path);
   const cache = prepareSourceCache(pkg.source, pkg.ref);
-  const content = git(["-C", cache, "show", `${pkg.ref}:${pkg.path}`], true);
-  if (content.status !== 0) die(`package manifest not found: ${pkg.name} (${pkg.path})`);
-  let data: unknown;
-  try {
-    data = JSON.parse(content.stdout);
-  } catch {
-    die(`package manifest is invalid: ${pkg.name} (${pkg.path})`);
+  const spec = pkg.path === "." ? `${pkg.ref}:` : `${pkg.ref}:${pkg.path}`;
+  const kindResult = git(["-C", cache, "cat-file", "-t", spec], true);
+  if (kindResult.status !== 0) die(`package path not found: ${pkg.name} (${pkg.path})`);
+  const kind = kindResult.stdout.trim();
+  let entries: Entry[];
+  if (kind === "tree") {
+    if (pkg.selector !== undefined) die(`directory package cannot use selector: ${pkg.name} (${pkg.path})`);
+    const listing = git(["-C", cache, "ls-tree", "-r", "--name-only", "-z", spec], true);
+    if (listing.status !== 0) die(`could not list package directory: ${pkg.name} (${pkg.path})`);
+    const rawDirs = listing.stdout
+      .split("\0")
+      .filter((item) => item.endsWith("/SKILL.md"))
+      .map((item) => item.slice(0, -"/SKILL.md".length))
+      .filter(Boolean)
+      .sort();
+    const skillDirs: string[] = [];
+    for (const dir of rawDirs) {
+      if (skillDirs.some((parent) => dir.startsWith(`${parent}/`))) continue;
+      skillDirs.push(dir);
+    }
+    if (skillDirs.length === 0) die(`package directory contains no SKILL.md subdirectories: ${pkg.name} (${pkg.path})`);
+    entries = skillDirs
+      .map((rel) => ({
+        name: rel.split("/").at(-1)!,
+        source: pkg.source,
+        path: pkg.path === "." ? rel : `${pkg.path}/${rel}`,
+        ref: pkg.ref,
+      }))
+      .sort((left, right) => left.name.localeCompare(right.name));
+  } else if (kind === "blob") {
+    if (pkg.selector === undefined) die(`manifest package requires selector: ${pkg.name} (${pkg.path})`);
+    const content = git(["-C", cache, "show", spec], true);
+    if (content.status !== 0) die(`package manifest not found: ${pkg.name} (${pkg.path})`);
+    let data: unknown;
+    try {
+      data = JSON.parse(content.stdout);
+    } catch {
+      die(`package manifest is invalid: ${pkg.name} (${pkg.path})`);
+    }
+    const members = pointerGet(data, pkg.selector);
+    if (!isObject(data) || !Array.isArray(members) || members.length === 0) die(`package manifest is invalid: ${pkg.name} (${pkg.path})`);
+    entries = members.map((member) => {
+      if (typeof member !== "string" || !validPath(member)) die(`package manifest is invalid: ${pkg.name} (${pkg.path})`);
+      const path = member.replace(/^\.\//, "").replace(/\/$/, "");
+      return { name: path.split("/").at(-1)!, source: pkg.source, path, ref: pkg.ref };
+    });
+  } else {
+    die(`package path must be a JSON manifest or directory: ${pkg.name} (${pkg.path})`);
   }
-  const members = pointerGet(data, pkg.selector);
-  if (!isObject(data) || !Array.isArray(members) || members.length === 0) die(`package manifest is invalid: ${pkg.name} (${pkg.path})`);
-  const entries = members.map((member) => {
-    if (typeof member !== "string" || !validPath(member)) die(`package manifest is invalid: ${pkg.name} (${pkg.path})`);
-    const path = member.replace(/^\.\//, "").replace(/\/$/, "");
-    return { name: path.split("/").at(-1)!, source: pkg.source, path, ref: pkg.ref };
-  });
   const names = entries.map((entry) => entry.name);
   if (names.some((name) => !validName(name)) || new Set(names).size !== names.length) die(`package manifest is invalid: ${pkg.name} (${pkg.path})`);
+  const excluded = new Set(pkg.exclude ?? []);
+  entries = entries.filter((entry) => !excluded.has(entry.name));
+  if (entries.length === 0) die(`package has no active members: ${pkg.name} (${pkg.path})`);
   return entries;
 }
 
@@ -1220,12 +1268,14 @@ function packageAddOrSet(action: "add" | "set", args: string[]): void {
   let name = "";
   let source = "";
   let path = DEFAULT_PACKAGE_PATH;
-  let selector = DEFAULT_PACKAGE_SELECTOR;
+  let selector: string | undefined = undefined;
+  let exclude: string[] = [];
   let requested = "";
   let seen = false;
   let sourceChanged = false;
   let pathExplicit = false;
   let selectorExplicit = false;
+  let excludeExplicit = false;
   let refExplicit = false;
   let originalSource = "";
   if (action === "add") {
@@ -1237,6 +1287,7 @@ function packageAddOrSet(action: "add" | "set", args: string[]): void {
     checkName(name);
     const pkg = currentPackage(name) ?? die(`unknown package: ${name}`);
     ({ source, path, selector, ref: requested } = pkg);
+    exclude = [...(pkg.exclude ?? [])];
     originalSource = source;
   }
   while (args.length) {
@@ -1254,6 +1305,20 @@ function packageAddOrSet(action: "add" | "set", args: string[]): void {
       selector = takeValue(args, option);
       selectorExplicit = true;
       seen = true;
+    } else if (option === "--exclude") {
+      const raw = takeValue(args, option);
+      if (!excludeExplicit) {
+        exclude = [];
+        excludeExplicit = true;
+      }
+      const trimmed = raw.trim();
+      if (trimmed) {
+        for (const item of trimmed.split(",").map((part) => part.trim()).filter(Boolean)) {
+          checkName(item);
+          exclude.push(item);
+        }
+      }
+      seen = true;
     } else if (option === "--ref") {
       requested = takeValue(args, option);
       refExplicit = true;
@@ -1264,16 +1329,39 @@ function packageAddOrSet(action: "add" | "set", args: string[]): void {
   if (action === "add") {
     if (currentPackage(name)) die(`package already declared: ${name}`);
     if (currentEntry(name)) die(`name is already used by a Skill: ${name}`);
-  } else if (!seen) die("packages set requires --source, --path, --selector or --ref");
+  } else if (!seen) die("packages set requires --source, --path, --selector, --exclude or --ref");
   source = normalizeSource(source);
   if (sourceChanged && source !== originalSource) {
     if (!pathExplicit) path = DEFAULT_PACKAGE_PATH;
-    if (!selectorExplicit) selector = DEFAULT_PACKAGE_SELECTOR;
+    if (!selectorExplicit) selector = undefined;
     if (!refExplicit) requested = "";
   }
   checkPath(path);
-  checkSelector(selector);
-  installPackage({ name, source, path, selector, ref: resolveRef(source, requested) }, true, true);
+  const ref = resolveRef(source, requested);
+  const cache = prepareSourceCache(source, ref);
+  const spec = path === "." ? `${ref}:` : `${ref}:${path}`;
+  const kindResult = git(["-C", cache, "cat-file", "-t", spec], true);
+  if (kindResult.status !== 0) die(`package path not found: ${name} (${path})`);
+  const kind = kindResult.stdout.trim();
+  if (kind === "tree") {
+    if (selectorExplicit) die(`directory package cannot use selector: ${name} (${path})`);
+    selector = undefined;
+  } else if (kind === "blob") {
+    selector = selector ?? DEFAULT_PACKAGE_SELECTOR;
+    checkSelector(selector);
+  } else {
+    die(`package path must be a JSON manifest or directory: ${name} (${path})`);
+  }
+  const normalizedExclude = [...new Set(exclude)].sort();
+  const pkg: Package = {
+    name,
+    source,
+    path,
+    ref,
+    ...(selector !== undefined ? { selector } : {}),
+    ...(normalizedExclude.length ? { exclude: normalizedExclude } : {}),
+  };
+  installPackage(pkg, true, true);
 }
 
 function updatePackages(selected = "", selectedMember = ""): boolean {

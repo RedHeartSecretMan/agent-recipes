@@ -732,6 +732,52 @@ class SetupBehavior:
         self.assertFalse((self.home / ".agents/skills/alpha").exists())
         self.assertTrue((self.home / ".agents/skills/beta/SKILL.md").is_file())
 
+    def test_directory_package_discovers_outermost_skills_and_rejects_selector(self):
+        self.put_skill(self.upstream, "skills/alpha/examples/nested", "nested", "nested")
+        self.put_skill(self.upstream, "skills/beta", "beta", "beta")
+        ref = self.commit(self.upstream, "directory package")
+
+        bad = self.invoke("packages", "add", "dir-pack", SOURCE,
+                          "--path", "skills", "--selector", "/skills", "--ref", ref, ok=False)
+        self.assertIn("selector", bad.stderr)
+
+        self.invoke("packages", "add", "dir-pack", SOURCE, "--path", "skills", "--ref", ref)
+        pkg = self.manifest()["packages"][0]
+        self.assertEqual(pkg, {"name": "dir-pack", "source": SOURCE, "path": "skills", "ref": ref})
+        self.assertTrue((self.home / ".agents/skills/alpha/SKILL.md").is_file())
+        self.assertTrue((self.home / ".agents/skills/beta/SKILL.md").is_file())
+        self.assertFalse((self.home / ".agents/skills/nested").exists())
+
+        self.write_packages([{
+            "name": "dir-pack", "source": SOURCE, "path": "skills", "selector": "/skills", "ref": ref,
+        }])
+        bad_manifest = self.invoke(ok=False)
+        self.assertIn("selector", bad_manifest.stderr)
+
+    def test_package_exclude_avoids_conflicts_and_reconciles_on_set(self):
+        self.write_manifest([{"name": "alpha", "source": SECOND_SOURCE, "path": "plugins/alpha", "ref": self.other_ref}])
+        self.invoke()
+
+        self.invoke("packages", "add", "dir-pack", SOURCE,
+                    "--path", "skills", "--exclude", "alpha", "--ref", self.new)
+        self.assertEqual(self.manifest()["packages"][0]["exclude"], ["alpha"])
+        self.assertTrue((self.home / ".agents/skills/beta/SKILL.md").is_file())
+        self.assertIn("other-source", (self.home / ".agents/skills/alpha/SKILL.md").read_text(encoding="utf-8"))
+
+        self.put_skill(self.upstream, "skills/gamma", "gamma", "gamma")
+        updated_ref = self.commit(self.upstream, "add gamma")
+        self.invoke("packages", "set", "dir-pack", "--exclude", "beta,alpha", "--ref", updated_ref)
+        self.assertEqual(self.manifest()["packages"][0]["exclude"], ["alpha", "beta"])
+        self.assertFalse((self.home / ".agents/skills/beta").exists())
+        self.assertTrue((self.home / ".agents/skills/gamma/SKILL.md").is_file())
+
+        self.invoke("skills", "remove", "alpha")
+        self.invoke("packages", "set", "dir-pack", "--exclude", "")
+        self.assertNotIn("exclude", self.manifest()["packages"][0])
+        self.assertTrue((self.home / ".agents/skills/alpha/SKILL.md").is_file())
+        self.assertTrue((self.home / ".agents/skills/beta/SKILL.md").is_file())
+        self.assertTrue((self.home / ".agents/skills/gamma/SKILL.md").is_file())
+
     def test_replacing_development_link_preserves_source_checkout(self):
         checkout = self.root / "development checkout"
         checkout.mkdir()
