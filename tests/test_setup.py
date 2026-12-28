@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -208,9 +209,13 @@ class SetupBehavior:
         self.assertIn('bun "%~dp0setup" %*', windows)
 
     def test_version_is_read_only_and_independent_of_configuration_or_tools(self):
+        match = re.search(r'^const APP_VERSION = "([^"]+)";', (PROJECT / "setup").read_text(encoding="utf-8"), re.M)
+        self.assertIsNotNone(match)
+        expected_version = os.environ.get("AGENT_RECIPES_TARGET_VERSION") or match.group(1)
+        expected = f"agent-recipes {expected_version}\n"
         before_home, before_repo = snapshot(self.home), snapshot(self.repo)
         output = self.invoke("--version").stdout
-        self.assertEqual(output, "agent-recipes 0.2.0\n")
+        self.assertEqual(output, expected)
         self.assertEqual(snapshot(self.home), before_home)
         self.assertEqual(snapshot(self.repo), before_repo)
         self.assertEqual(self.calls(), [])
@@ -226,7 +231,7 @@ class SetupBehavior:
             "AGENT_RECIPES_GIT": str(empty_path / "missing-git"),
             "AGENT_RECIPES_BUNX": str(empty_path / "missing-bunx"),
         })
-        self.assertEqual(result.stdout, "agent-recipes 0.2.0\n")
+        self.assertEqual(result.stdout, expected)
         self.assertEqual(result.stderr, "")
         self.assertEqual(snapshot(self.home), before_home)
         self.assertEqual(snapshot(self.repo), before_repo)

@@ -23,7 +23,7 @@ import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-const APP_VERSION = "0.2.0";
+const APP_VERSION = "0.3.0";
 const DEFAULT_PACKAGE_PATH = ".claude-plugin/plugin.json";
 const GIT_PREFIX = process.platform === "win32" ? ["-c", "core.longpaths=true"] : [];
 const DEFAULT_PACKAGE_SELECTOR = "/skills";
