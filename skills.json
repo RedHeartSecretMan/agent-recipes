@@ -1,11 +1,20 @@
 {
   "packages": [
     {
+      "name": "emilkowalski-skills",
+      "source": "https://github.com/emilkowalski/skills",
+      "path": "skills",
+      "ref": "3ee2f065beba5b627beba0217d79d17b9c2a8423",
+      "exclude": [
+        "prototype"
+      ]
+    },
+    {
       "name": "mattpocock-skills",
       "source": "https://github.com/mattpocock/skills",
       "path": ".claude-plugin/plugin.json",
       "selector": "/skills",
-      "ref": "1fffdf0c54d934d4cde43044cdf7477ec5284dfd"
+      "ref": "a4351dd7ce7ab86cc94a183efb05abaccbae2470"
     }
   ],
   "skills": [
@@ -17,9 +26,9 @@
     },
     {
       "name": "archify",
-      "source": "https://github.com/RedHeartSecretMan/archify",
+      "source": "https://github.com/tt-a1i/archify",
       "path": "archify",
-      "ref": "528adc47b50aae0bc4bf04fe1e6c1c3c465b6e45"
+      "ref": "4bf3d33a43a7f95e8c0af6c6194eafda4fcc8c87"
     },
     {
       "name": "dag",
@@ -31,31 +40,31 @@
       "name": "find-docs",
       "source": "https://github.com/upstash/context7",
       "path": "skills/find-docs",
-      "ref": "1d1ee6edbfc4654057a3dfee0bcf35d07d0c45ee"
+      "ref": "3925157a3b3e931f5e8fc8538d2c6ba73568f2b8"
     },
     {
       "name": "find-skills",
       "source": "https://github.com/vercel-labs/skills",
       "path": "skills/find-skills",
-      "ref": "b59822585ac3142586581e1f7d6dad80a8b7d116"
+      "ref": "cf40f6eb937e8ec9212250622e95d59b276f6802"
     },
     {
       "name": "humanizer",
       "source": "https://github.com/blader/humanizer",
       "path": ".",
-      "ref": "a32f24407364c74c812b43c15926d638bee1e072"
+      "ref": "772ddef05eaca885ea74a24eb3ff56c96a200a3b"
     },
     {
       "name": "impeccable",
       "source": "https://github.com/pbakaus/impeccable",
       "path": ".agents/skills/impeccable",
-      "ref": "6b31da1dc1b88259f599e00dd33099cf17b0dda2"
+      "ref": "4216d6b1d942f86182a098b63badabaff4019138"
     },
     {
       "name": "ppt-master",
       "source": "https://github.com/hugohe3/ppt-master",
       "path": "skills/ppt-master",
-      "ref": "6358a54055d9b8f1d5ad97e2a7f8d8ebbd8a099e"
+      "ref": "b2b44dfd7e3b2ac1b62cd722aec4236e9d4b8e4c"
     }
   ]
 }
