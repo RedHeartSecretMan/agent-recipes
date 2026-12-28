@@ -40,7 +40,7 @@
       "name": "find-docs",
       "source": "https://github.com/upstash/context7",
       "path": "skills/find-docs",
-      "ref": "3925157a3b3e931f5e8fc8538d2c6ba73568f2b8"
+      "ref": "b7915d6cb5a7862d889c4b28b25bc2051ad3ea83"
     },
     {
       "name": "find-skills",
@@ -64,7 +64,7 @@
       "name": "ppt-master",
       "source": "https://github.com/hugohe3/ppt-master",
       "path": "skills/ppt-master",
-      "ref": "b2b44dfd7e3b2ac1b62cd722aec4236e9d4b8e4c"
+      "ref": "70c79e6f19d09583291b1c9bf26d406775ce210c"
     }
   ]
 }
