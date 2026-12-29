@@ -1199,7 +1199,7 @@ function syncRules(): boolean {
     }
   }
   if (clientPresent("antigravity")) {
-    const target = join(TARGET_HOME, ".gemini", "config", "GEMINI.md");
+    const target = join(TARGET_HOME, ".gemini", "GEMINI.md");
     try {
       syncLink(target, canonicalPath);
     } catch (error) {

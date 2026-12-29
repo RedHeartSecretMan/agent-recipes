@@ -309,7 +309,7 @@ class SetupBehavior:
         (self.home / ".grok").mkdir()
         self.invoke()
         canonical = self.home / ".agents/AGENTS.md"
-        for relative in (".gemini/config/GEMINI.md", ".grok/AGENTS.md"):
+        for relative in (".gemini/GEMINI.md", ".grok/AGENTS.md"):
             path = self.home / relative
             self.assertEqual(path.read_text(encoding="utf-8"), self.rules)
             self.assertEqual(link_target(path), str(canonical))
@@ -321,7 +321,7 @@ class SetupBehavior:
     def test_rules_sync_antigravity_app(self):
         (self.home / ".antigravity").mkdir()
         self.invoke()
-        path = self.home / ".gemini/config/GEMINI.md"
+        path = self.home / ".gemini/GEMINI.md"
         self.assertEqual(path.read_text(encoding="utf-8"), self.rules)
         self.assertEqual(link_target(path), str(self.home / ".agents/AGENTS.md"))
 
@@ -398,7 +398,7 @@ class SetupBehavior:
 
     def test_antigravity_rule_directory_is_refused_even_with_force(self):
         (self.home / ".gemini/antigravity-cli").mkdir(parents=True)
-        self.check_rule_directory_refused(".gemini/config/GEMINI.md")
+        self.check_rule_directory_refused(".gemini/GEMINI.md")
 
     def test_grok_rule_directory_is_refused_even_with_force(self):
         (self.home / ".grok").mkdir()
@@ -432,7 +432,7 @@ class SetupBehavior:
 
     def test_antigravity_rule_symlink_to_directory_is_refused_even_with_force(self):
         (self.home / ".gemini/antigravity-cli").mkdir(parents=True)
-        self.check_rule_symlink_to_directory_refused(".gemini/config/GEMINI.md")
+        self.check_rule_symlink_to_directory_refused(".gemini/GEMINI.md")
 
     def test_grok_rule_symlink_to_directory_is_refused_even_with_force(self):
         (self.home / ".grok").mkdir()
