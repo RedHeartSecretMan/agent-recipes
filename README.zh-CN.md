@@ -29,7 +29,7 @@ macOS、Linux 和 Windows PowerShell 直接运行 `./setup`，CMD 运行 `setup.
 | Claude Code | `~/.claude/CLAUDE.md` |
 | DeepSeek Harness | `~/.dsh/AGENTS.md` |
 | Cursor | `~/.cursor/rules/global-principles.mdc` |
-| Antigravity CLI 与 Antigravity | `~/.gemini/config/GEMINI.md` |
+| Antigravity | `~/.gemini/config/GEMINI.md` |
 | Grok Build | `~/.grok/AGENTS.md` |
 
 ## 管理 Skills

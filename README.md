@@ -29,7 +29,7 @@ Run `./setup` in macOS, Linux, or Windows PowerShell (`setup.cmd` in Command Pro
 | Claude Code | `~/.claude/CLAUDE.md` |
 | DeepSeek Harness | `~/.dsh/AGENTS.md` |
 | Cursor | `~/.cursor/rules/global-principles.mdc` |
-| Antigravity CLI and Antigravity | `~/.gemini/config/GEMINI.md` |
+| Antigravity | `~/.gemini/config/GEMINI.md` |
 | Grok Build | `~/.grok/AGENTS.md` |
 
 ## Manage Skills
